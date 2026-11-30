@@ -32,13 +32,13 @@ UpdateChecker::~UpdateChecker()
 
 QString UpdateChecker::lastCheckAsString()
 {
+    QDateTime lastCheck = ConfigManager::getInstance()->getOption("Update/LastCheck").toDateTime();
 #ifdef TEXSTUDIO_SPARKLE
-    if (instance()->usesSparkle()) {
-        const auto lastCheck = TexpressoSparkle::lastCheck();
-        return lastCheck.isValid() ? QLocale().toString(lastCheck, QLocale::ShortFormat) : tr("Never", "last update");
-    }
+    const auto lastSparkleCheck = TexpressoSparkle::lastCheck();
+    if (instance()->usesSparkle() && lastSparkleCheck.isValid()
+        && (!lastCheck.isValid() || lastCheck < lastSparkleCheck))
+        lastCheck = lastSparkleCheck;
 #endif
-	QDateTime lastCheck = ConfigManager::getInstance()->getOption("Update/LastCheck").toDateTime();
 	return lastCheck.isValid() ? QLocale().toString(lastCheck, QLocale::ShortFormat) : tr("Never", "last update");
 }
 
@@ -78,15 +78,20 @@ void UpdateChecker::applySparkleSettings()
 }
 #endif
 
-void UpdateChecker::check(bool silent, int updateLevel)
+void UpdateChecker::checkForUpdates()
 {
 #ifdef TEXSTUDIO_SPARKLE
-    if (!silent && usesSparkle()) {
+    if (usesSparkle()) {
         applySparkleSettings();
         TexpressoSparkle::check();
         return;
     }
 #endif
+    check(false);
+}
+
+void UpdateChecker::check(bool silent, int updateLevel)
+{
     // Create lazily to avoid network setup delaying startup.
     if (!networkManager) networkManager = new QNetworkAccessManager(this);
 #ifdef TEXSTUDIO_TEXPRESSO
@@ -119,7 +124,11 @@ void UpdateChecker::onRequestCompleted(QNetworkReply *reply, bool silent, int up
     const int level = updateLevel >= 0 ? updateLevel
         : ConfigManager::getInstance()->getOption("Update/UpdateLevel").toInt();
 #ifdef TEXSTUDIO_TEXPRESSO
-    const auto release = TeXstudioProductRelease::latestRelease(data, level > 0);
+    bool includePrereleases = level > 0;
+#ifdef TEXSTUDIO_SPARKLE
+    if (usesSparkle()) includePrereleases = false;
+#endif
+    const auto release = TeXstudioProductRelease::latestRelease(data, includePrereleases);
     const QString tag = release["tag_name"].toString();
     latestProductTag = tag;
     emit dataParsed(tag.isEmpty() ? tr("No matching release published yet") : tag);

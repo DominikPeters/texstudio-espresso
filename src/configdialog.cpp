@@ -446,6 +446,7 @@ ConfigDialog::ConfigDialog(QWidget *parent): QDialog(parent,Qt::Dialog|Qt::Windo
     if (UpdateChecker::instance()->usesSparkle()) {
         ui.comboBoxUpdateLevel->hide();
         ui.label_74->hide();
+        ui.pushButtonUpdateCheckNow->setText(tr("Check for Downloads"));
     }
 #endif
 	connect(ui.pushButtonImportDictionary, SIGNAL(clicked()), this, SLOT(importDictionary()));

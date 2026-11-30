@@ -44,7 +44,7 @@ def assemble(inputs, output, revision, packaging_revision=None):
     source_info = source_information(sources, output, revision, expected_engine, packaging_revision)
     base = 'https://github.com/DominikPeters/texstudio-espresso/releases/download/' + tag + '/'
     requirements = {}
-    appcasts = 0
+    appcast_keys = []
     for target in TARGETS:
         if target.startswith('macos'):
             binary = next(inputs.rglob(binaries[target]))
@@ -61,10 +61,12 @@ def assemble(inputs, output, revision, packaging_revision=None):
                 raise ValueError('Disk image packaging revision differs from its corresponding source')
             if metadata.get('sparkle'):
                 arch = target.removeprefix('macos-')
+                if app.get('architecture') != arch:
+                    raise ValueError('Disk image architecture differs from its release target')
                 appcast = binary.with_name(feed_name(arch))
                 verify_feed(appcast, metadata, binary, tag, arch)
                 copy(appcast)
-                appcasts += 1
+                appcast_keys.append(metadata['sparkle']['publicKey'])
         elif target.startswith('linux'):
             file = next(inputs.rglob(binaries[target] + '-requirements.json'))
             requirements[target] = json.loads(file.read_text())
@@ -73,8 +75,8 @@ def assemble(inputs, output, revision, packaging_revision=None):
                 names = [n for n in archive.namelist() if n.endswith('/runtime-requirements.json')]
                 if len(names) != 1: raise ValueError('Missing Windows/WSL runtime requirements')
                 requirements[target] = json.loads(archive.read(names[0]))
-    if appcasts not in (0, 2):
-        raise ValueError('Both Mac update feeds must be included in a Sparkle release')
+    if appcast_keys and (len(appcast_keys) != 2 or len(set(appcast_keys)) != 1):
+        raise ValueError('A Sparkle release needs both Mac feeds signed by the same release key')
     (output / 'runtime-requirements.json').write_text(json.dumps(requirements, indent=2) + '\n')
     report = {'version': tag, 'sourceRevision': revision, 'binaries': binaries,
               'sourceInformation': 'source-info.zip', 'sourceManifest': 'source-manifest.json',

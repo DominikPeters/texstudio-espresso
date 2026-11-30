@@ -10,8 +10,10 @@ Imported upstream Git tags are never offered as product updates.
 
 The update dialog uses the version's uploaded asset for the running build's
 platform and architecture. It also links to that version's release page.
-On macOS, signed release builds use Sparkle for in-app installation. Users of
-older builds install the first Sparkle-enabled release manually.
+On macOS, signed release builds use Sparkle for automatic checks and for
+**Help → Check for Updates**. **Settings → General → Update → Check for
+Downloads** opens the platform download directly. Users of older builds
+install the first Sparkle-enabled release manually.
 
 Run **Prepare TeXstudio Espresso release** on `main` after committing the release
 changes. Its reusable workflows build macOS arm64/Intel, Windows x64 with WSL2,

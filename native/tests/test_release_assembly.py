@@ -94,7 +94,9 @@ class ReleaseAssembly(unittest.TestCase):
                                 '</item></channel></rss>')
                 metadata_path = dmg.with_name(dmg.name + '.json')
                 metadata = json.loads(metadata_path.read_text())
+                metadata['app']['architecture'] = arch
                 metadata['sparkle'] = {'feedUrl': f'{RELEASES}/latest/download/{feed.name}',
+                                       'publicKey': 'A' * 43 + '=',
                                        'bundleVersion': macos_bundle_version(tag),
                                        'appcastSha256': hashlib.sha256(feed.read_bytes()).hexdigest()}
                 metadata_path.write_text(json.dumps(metadata))

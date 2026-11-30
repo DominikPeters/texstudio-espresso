@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from deploy_macos import verify_dependencies
 from macos_icon import verify as verify_icon
+from macos_sparkle import appcast_fields
 
 
 def main():
@@ -43,6 +44,9 @@ def main():
     try:
         run('signature', ['codesign', '--verify', '--deep', '--strict', app])
         result['icon'] = verify_icon(app)
+        sparkle = appcast_fields(app)
+        if sparkle:
+            result['sparkle'] = sparkle
         verify_dependencies(app)
         with tempfile.TemporaryDirectory(prefix='texstudio-verify-profile-') as profile:
             run('version', [main_exe, '--config', profile, '--no-session', '--start-always', '--version'])
