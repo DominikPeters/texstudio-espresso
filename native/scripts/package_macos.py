@@ -45,9 +45,12 @@ def inspect_dmg(image):
             subprocess.run([str(app / 'Contents/Helpers/texpresso/bin/texpresso'), '-capabilities'],
                            env=environment, check=True, timeout=30)
             resources = app / 'Contents/Resources'
+            from macos_sparkle import appcast_fields
+            sparkle = appcast_fields(app)
             return {'schema': 1, 'sha256': sha256(image), 'bytes': image.stat().st_size,
                     'app': json.loads((resources / 'texpresso-release.json').read_text()),
                     'runtimeRequirements': json.loads((resources / 'runtime-requirements.json').read_text()),
-                    'icon': icon, 'applicationsShortcut': '/Applications'}
+                    'icon': icon, 'applicationsShortcut': '/Applications',
+                    **({'sparkle': sparkle} if sparkle else {})}
         finally:
             run(['hdiutil', 'detach', mount])

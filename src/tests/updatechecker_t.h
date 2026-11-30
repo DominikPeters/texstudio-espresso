@@ -26,7 +26,11 @@ private slots:
 			QTest::qWait(100);
 		}
 		if (spy.count() > 0) {
+#ifdef TEXSTUDIO_TEXPRESSO
+            QRegularExpression rxVersion("^v?\\d+\\.\\d+\\.\\d+-espresso-[1-9]\\d*$");
+#else
             QRegularExpression rxVersion("^(\\d+)(?:\\.(\\d+))+$");
+#endif
             QVERIFY( UpdateChecker::instance()->latestVersion().indexOf(rxVersion) == 0 );
 		} else {
             qWarning("Timeout while trying to retrieve latest version from server.");

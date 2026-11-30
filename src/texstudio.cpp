@@ -7941,6 +7941,9 @@ void Texstudio::generalOptions()
     QWidget *parentWindow = UtilsUi::windowForObject(sender(), this);
 
     if (configManager.execConfigDialog(parentWindow)) {
+#ifdef TEXSTUDIO_SPARKLE
+        UpdateChecker::instance()->applySparkleSettings();
+#endif
         QApplication::setOverrideCursor(Qt::WaitCursor);
 
         configManager.editorConfig->settingsChanged();

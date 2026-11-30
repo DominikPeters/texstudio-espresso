@@ -16,6 +16,18 @@ def version():
     return {'base': base, 'revision': revision, 'version': base + '-espresso-' + revision}
 
 
+def macos_bundle_version(tag):
+    match = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)-espresso-([1-9]\d*)', tag)
+    if not match:
+        raise ValueError(f'Invalid TeXstudio Espresso version: {tag}')
+    major, minor, patch, revision = map(int, match.groups())
+    if not 1 <= major <= 99 or max(minor, patch, revision) > 99:
+        raise ValueError(f'Version does not fit the macOS build number: {tag}')
+    # Apple's bundle version has three numeric components. Use two decimal
+    # digits for the upstream minor so fork revisions can reset on a new base.
+    return f'{major * 100 + minor}.{patch}.{revision}'
+
+
 def macos_load_versions(output):
     values = []
     for block in re.findall(r'cmd LC_(?:BUILD_VERSION|VERSION_MIN_MACOSX)\b(.*?)(?=Load command|\Z)', output, re.S):

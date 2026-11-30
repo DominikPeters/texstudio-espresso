@@ -7,6 +7,7 @@ import shutil
 import zipfile
 
 from common import sha256, run
+from macos_sparkle import feed_name, verify_feed
 from product_release import version
 from source_links import source_information
 
@@ -43,6 +44,7 @@ def assemble(inputs, output, revision, packaging_revision=None):
     source_info = source_information(sources, output, revision, expected_engine, packaging_revision)
     base = 'https://github.com/DominikPeters/texstudio-espresso/releases/download/' + tag + '/'
     requirements = {}
+    appcasts = 0
     for target in TARGETS:
         if target.startswith('macos'):
             binary = next(inputs.rglob(binaries[target]))
@@ -57,6 +59,12 @@ def assemble(inputs, output, revision, packaging_revision=None):
                 raise ValueError('Disk image is missing its verified product icon or Applications shortcut')
             if packaging_revision and app.get('packagingRevision') != packaging_revision:
                 raise ValueError('Disk image packaging revision differs from its corresponding source')
+            if metadata.get('sparkle'):
+                arch = target.removeprefix('macos-')
+                appcast = binary.with_name(feed_name(arch))
+                verify_feed(appcast, metadata, binary, tag, arch)
+                copy(appcast)
+                appcasts += 1
         elif target.startswith('linux'):
             file = next(inputs.rglob(binaries[target] + '-requirements.json'))
             requirements[target] = json.loads(file.read_text())
@@ -65,6 +73,8 @@ def assemble(inputs, output, revision, packaging_revision=None):
                 names = [n for n in archive.namelist() if n.endswith('/runtime-requirements.json')]
                 if len(names) != 1: raise ValueError('Missing Windows/WSL runtime requirements')
                 requirements[target] = json.loads(archive.read(names[0]))
+    if appcasts not in (0, 2):
+        raise ValueError('Both Mac update feeds must be included in a Sparkle release')
     (output / 'runtime-requirements.json').write_text(json.dumps(requirements, indent=2) + '\n')
     report = {'version': tag, 'sourceRevision': revision, 'binaries': binaries,
               'sourceInformation': 'source-info.zip', 'sourceManifest': 'source-manifest.json',

@@ -166,7 +166,7 @@ jobs:
           cmake -S . -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DTEXSTUDIO_ENABLE_TEXPRESSO=ON -DTEXSTUDIO_TEXPRESSO_TESTS=ON \
             -DTEXPRESSO_BUNDLE_DIR="$PWD/native/.bundles/linux-x86_64"
-          cmake --build build-windows --target texstudio-wsl-command texpresso-wsl-tests texpresso-tikz-tests -j3
+          cmake --build build-windows --target texstudio-wsl-command texpresso-wsl-tests texpresso-tikz-tests texstudio-product-release-tests -j3
           cmake -E copy_directory native/.bundles/linux-x86_64 build-windows/texpresso-runtime
       - name: Exercise Windows client against actual WSL2 engine
         shell: pwsh
@@ -177,6 +177,8 @@ jobs:
           MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
           $env:PATH = "$env:MSYS2_ROOT\ucrt64\bin;" + $env:PATH
+          & .\build-windows\src\texpresso\texstudio-product-release-tests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Product update package selection failed' }
           $env:TEXPRESSO_TEST_COMMAND_RUNNER = "$env:GITHUB_WORKSPACE\build-windows\texstudio-wsl.exe"
           $env:TEXPRESSO_TEST_ENGINE = "$env:GITHUB_WORKSPACE\build-windows\texpresso-runtime\bin\texpresso"
           & .\build-windows\src\texpresso\texpresso-wsl-tests.exe -o wsl-tests.xml,xunitxml -o wsl-tests.txt,txt

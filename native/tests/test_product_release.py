@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from product_release import version, macos_load_versions, version_key
+from product_release import version, macos_bundle_version, macos_load_versions, version_key
 
 
 class ProductRelease(unittest.TestCase):
@@ -30,6 +30,11 @@ Load command 3
         self.assertEqual(macos_load_versions(output), ['13.0', '14.2'])
         self.assertGreater(version_key('14.0'), version_key('13.9.9'))
         self.assertEqual(version_key('14.0'), version_key('14.0.0'))
+
+    def test_macos_build_numbers_keep_increasing_when_the_fork_revision_resets(self):
+        tags = ['4.9.10-espresso-2', '4.9.10-espresso-10', '4.9.11-espresso-1', '4.10.0-espresso-1']
+        builds = [version_key(macos_bundle_version(tag)) for tag in tags]
+        self.assertEqual(builds, sorted(set(builds)))
 
 
 class LinuxRuntimeFloor(unittest.TestCase):

@@ -9,6 +9,10 @@ on:
         type: choice
         options: [arm64, x86_64, both]
         default: arm64
+      verify_only:
+        description: Use a temporary Sparkle key to verify packaging
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -16,4 +20,5 @@ jobs:
     uses: ./.github/workflows/texpresso-macos.yml
     with:
       architecture: ${{ inputs.architecture }}
+      verify_only: ${{ inputs.verify_only }}
     secrets: inherit

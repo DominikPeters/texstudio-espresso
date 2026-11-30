@@ -442,6 +442,12 @@ ConfigDialog::ConfigDialog(QWidget *parent): QDialog(parent,Qt::Dialog|Qt::Windo
 	//ui.contentsWidget->setMovement(QListView::Static);
 
 	//pageGeneral
+#ifdef TEXSTUDIO_SPARKLE
+    if (UpdateChecker::instance()->usesSparkle()) {
+        ui.comboBoxUpdateLevel->hide();
+        ui.label_74->hide();
+    }
+#endif
 	connect(ui.pushButtonImportDictionary, SIGNAL(clicked()), this, SLOT(importDictionary()));
 	connect(ui.pushButtonUpdateCheckNow, SIGNAL(clicked()), this, SLOT(updateCheckNow()));
 	connect(UpdateChecker::instance(), SIGNAL(checkCompleted()), this, SLOT(refreshLastUpdateTime()));

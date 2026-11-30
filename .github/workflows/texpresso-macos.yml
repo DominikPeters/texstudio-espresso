@@ -7,6 +7,9 @@ on:
         description: arm64, x86_64, or both
         type: string
         default: arm64
+      verify_only:
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -61,7 +64,7 @@ jobs:
           key: signed-app-brew-${{ runner.os }}-${{ matrix.architecture }}-${{ hashFiles('native/*lock.json', 'native/profiles/*', '.github/workflows/texpresso-macos.yml') }}
       - name: Install build dependencies
         run: |
-          brew install cmake ninja pkgconf qt qt5compat hunspell \
+          brew install cmake ninja pkgconf qt qt5compat hunspell openssl@3 \
             freetype jpeg-turbo openjpeg brotli sdl2 harfbuzz graphite2 fontconfig \
             libpng jbig2dec icu4c@78 boost cairo libtiff little-cms2
           echo "$(brew --prefix qt)/bin" >> "$GITHUB_PATH"
@@ -69,6 +72,25 @@ jobs:
         run: python3 -m unittest discover -s native/tests
       - name: Install disk image packaging tools
         run: python3 -m pip install 'dmgbuild==1.6.7'
+      - name: Fetch locked Sparkle framework and signing tool
+        run: |
+          python3 native/scripts/macos_sparkle.py fetch "$RUNNER_TEMP/sparkle" \
+            --cache .native-sources/distribution-sources
+      - name: Select the Sparkle public key
+        env:
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: |
+          if [ "$VERIFY_ONLY" = "true" ]; then
+            SPARKLE_PUBLIC_KEY=$(python3 native/scripts/macos_sparkle.py test-key \
+              --key-file "$RUNNER_TEMP/sparkle-verification-key" \
+              --openssl "$(brew --prefix openssl@3)/bin/openssl")
+          fi
+          if [ -z "$SPARKLE_PUBLIC_KEY" ]; then
+            echo "::error::Set the repository variable SPARKLE_PUBLIC_KEY before building a macOS release."
+            exit 1
+          fi
+          printf 'SPARKLE_PUBLIC_KEY=%s\n' "$SPARKLE_PUBLIC_KEY" >> "$GITHUB_ENV"
       - name: Fetch locked MuPDF sources
         uses: actions/checkout@v7
         with:
@@ -127,7 +149,8 @@ jobs:
           pkg-config --exists poppler poppler-cpp poppler-qt6
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/poppler;$(brew --prefix qt);$(brew --prefix qt5compat)" \
-            -DTEXSTUDIO_ENABLE_TEXPRESSO=ON -DTEXSTUDIO_TEXPRESSO_TESTS=ON
+            -DTEXSTUDIO_ENABLE_TEXPRESSO=ON -DTEXSTUDIO_TEXPRESSO_TESTS=ON \
+            -DTEXSTUDIO_SPARKLE_FRAMEWORK="$RUNNER_TEMP/sparkle/Sparkle.framework"
           cmake --build build --parallel 3
       - name: Test live preview and compiler integration
         run: |
@@ -139,7 +162,8 @@ jobs:
             --output "$RUNNER_TEMP/deploy/TeXstudio Espresso.app" \
             --macdeployqt "$(brew --prefix qt)/bin/macdeployqt" \
             --library-path "$RUNNER_TEMP/poppler/lib" --library-path "$(brew --prefix)/lib" \
-            --poppler-data "$RUNNER_TEMP/poppler/share/poppler"
+            --poppler-data "$RUNNER_TEMP/poppler/share/poppler" \
+            --sparkle-license "$RUNNER_TEMP/sparkle/LICENSE"
       - name: Prepare project sources and reusable dependency sources
         run: |
           python3 native/scripts/source_release.py \
@@ -189,13 +213,31 @@ jobs:
             --reports notarization --timeout 25m
           python3 native/scripts/verify_local_app.py --app "$RUNNER_TEMP/deploy/TeXstudio Espresso.app" \
             --client-build build/src/texpresso --tests '.' --output packaged-verification
+      - name: Sign the update feed for the verified disk image
+        env:
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          SPARKLE_PRIVATE_KEY: ${{ !inputs.verify_only && secrets.SPARKLE_PRIVATE_KEY || '' }}
+        run: |
+          key_args=()
+          if [ "$VERIFY_ONLY" = "true" ]; then
+            key_args+=(--test-key-file "$RUNNER_TEMP/sparkle-verification-key")
+          fi
+          python3 native/scripts/macos_sparkle.py sign-feed \
+            --dmg "dist/texstudio-espresso-${{ steps.source.outputs.version }}-macos-${{ matrix.architecture }}.dmg" \
+            --output "dist/appcast-macos-${{ matrix.architecture }}.xml" \
+            --signer "$RUNNER_TEMP/sparkle/bin/sign_update" \
+            --openssl "$(brew --prefix openssl@3)/bin/openssl" "${key_args[@]}"
+      - name: Remove disposable Sparkle verification key
+        if: always() && inputs.verify_only
+        run: rm -f "$RUNNER_TEMP/sparkle-verification-key"
       - name: Upload the accepted app
         uses: actions/upload-artifact@v7
         with:
-          name: texstudio-espresso-macos-${{ matrix.architecture }}-notarized
+          name: texstudio-espresso-macos-${{ matrix.architecture }}-${{ inputs.verify_only && 'verification' || 'notarized' }}
           path: |
             dist/*.zip*
             dist/*.dmg*
+            dist/appcast-macos-*.xml
           if-no-files-found: error
           retention-days: 14
       - name: Build provenance
