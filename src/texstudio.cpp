@@ -1562,6 +1562,10 @@ void Texstudio::setupMenus()
     newManagedAction(menu, "checklt", tr("Check LanguageTool"), SLOT(checkLanguageTool()));
     newManagedAction(menu, "showsettings", tr("Show settings"), SLOT(showSettings()));
 	newManagedAction(menu, "bugreport", tr("Bugs Report/Feature Request"), SLOT(openBugsAndFeatures()));
+#ifdef TEXSTUDIO_TEXPRESSO
+    auto *checkForUpdates = newManagedAction(menu, "checkforupdates", tr("Check for Updates..."));
+    connect(checkForUpdates, &QAction::triggered, UpdateChecker::instance(), &UpdateChecker::checkForUpdates);
+#endif
 	newManagedAction(menu, "appinfo", tr("About TeXstudio..."), SLOT(helpAbout()), 0, APPICON)->setMenuRole(QAction::AboutRole);
 
 	//additional elements for development
@@ -7941,6 +7945,9 @@ void Texstudio::generalOptions()
     QWidget *parentWindow = UtilsUi::windowForObject(sender(), this);
 
     if (configManager.execConfigDialog(parentWindow)) {
+#ifdef TEXSTUDIO_SPARKLE
+        UpdateChecker::instance()->applySparkleSettings();
+#endif
         QApplication::setOverrideCursor(Qt::WaitCursor);
 
         configManager.editorConfig->settingsChanged();

@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 from common import run, sha256
 from notarize import MACHO
-from product_release import version as product_version, macos_requirements
+from product_release import version as product_version, macos_bundle_version, macos_requirements
 
 
 def macho_files(app):
@@ -40,8 +40,9 @@ def verify_dependencies(app):
         main_lines = run(['otool', '-l', main], capture=True).splitlines()
         rpaths += [main_lines[i + 2].strip().removeprefix('path ').split(' (offset')[0]
                    for i, line in enumerate(main_lines) if line.strip() == 'cmd LC_RPATH']
-        install_id = run(['otool', '-D', file], capture=True).splitlines()[1:]
-        for dependency in run(['otool', '-L', file], capture=True).splitlines()[1:]:
+        arch = ['-arch', platform.machine()]
+        install_id = run(['otool', '-D', *arch, file], capture=True).splitlines()[1:]
+        for dependency in run(['otool', '-L', *arch, file], capture=True).splitlines()[1:]:
             name = dependency.strip().split(' (compatibility')[0]
             if name in install_id or name.startswith(('/System/Library/', '/usr/lib/')):
                 continue
@@ -168,6 +169,7 @@ def main():
     parser.add_argument('--macdeployqt', required=True)
     parser.add_argument('--library-path', type=Path, action='append', default=[])
     parser.add_argument('--poppler-data', type=Path, required=True)
+    parser.add_argument('--sparkle-license', type=Path, help='LICENSE from the pinned Sparkle distribution')
     args = parser.parse_args()
     if platform.system() != 'Darwin':
         parser.error('macOS deployment requires macOS')
@@ -186,6 +188,10 @@ def main():
     install_icon(app)
     # Retain the icon selection when the final version fields are written.
     plist = plistlib.loads(plist_path.read_bytes())
+    if args.sparkle_license:
+        from macos_sparkle import configure
+        configure(app, plist, platform.machine(), os.environ.get('SPARKLE_PUBLIC_KEY', ''),
+                  args.sparkle_license)
     runtime = app / 'Contents/Helpers/texpresso'
     metadata = app / 'Contents/Resources/texpresso'
     metadata.mkdir(parents=True)
@@ -222,7 +228,7 @@ def main():
     plist['LSMinimumSystemVersion'] = requirements['minimumMacOSVersion']
     plist['CFBundleShortVersionString'] = product_version()['base']
     # Apple's numeric bundle version is separate from the displayed fork tag.
-    plist['CFBundleVersion'] = product_version()['revision']
+    plist['CFBundleVersion'] = macos_bundle_version(product_version()['version'])
     plist['TeXstudioEspressoVersion'] = product_version()['version']
     with plist_path.open('wb') as stream:
         plistlib.dump(plist, stream)

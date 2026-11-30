@@ -5,6 +5,10 @@
 #include "texpresso/productrelease.h"
 #endif
 #include "configmanager.h"
+#ifdef TEXSTUDIO_SPARKLE
+#include "texpresso/sparkleupdater.h"
+#endif
+#include <QPushButton>
 #include <QNetworkProxyFactory>
 #include <QMutex>
 #if QT_VERSION_MAJOR>5
@@ -14,15 +18,11 @@
 #endif
 
 UpdateChecker *UpdateChecker::m_Instance = nullptr;
-int comboBoxUpdateLevel;
 
 UpdateChecker::UpdateChecker() :
-    QObject(nullptr), silent(true)
+    QObject(nullptr), networkManager(nullptr)
 {
 	QNetworkProxyFactory::setUseSystemConfiguration(true);
-	//networkManager = new QNetworkAccessManager();
-    // activate networkManager only when directly needed as it causes network delays on mac (Bug 1717/1738)
-    networkManager=nullptr;
 }
 
 UpdateChecker::~UpdateChecker()
@@ -32,12 +32,24 @@ UpdateChecker::~UpdateChecker()
 
 QString UpdateChecker::lastCheckAsString()
 {
-	QDateTime lastCheck = ConfigManager::getInstance()->getOption("Update/LastCheck").toDateTime();
+    QDateTime lastCheck = ConfigManager::getInstance()->getOption("Update/LastCheck").toDateTime();
+#ifdef TEXSTUDIO_SPARKLE
+    const auto lastSparkleCheck = TexpressoSparkle::lastCheck();
+    if (instance()->usesSparkle() && lastSparkleCheck.isValid()
+        && (!lastCheck.isValid() || lastCheck < lastSparkleCheck))
+        lastCheck = lastSparkleCheck;
+#endif
 	return lastCheck.isValid() ? QLocale().toString(lastCheck, QLocale::ShortFormat) : tr("Never", "last update");
 }
 
 void UpdateChecker::autoCheck()
 {
+#ifdef TEXSTUDIO_SPARKLE
+    if (usesSparkle()) {
+        applySparkleSettings();
+        return;
+    }
+#endif
 	ConfigManagerInterface *cfg  = ConfigManager::getInstance();
 	bool autoCheck = cfg->getOption("Update/AutoCheck").toBool();
 	if (autoCheck) {
@@ -50,13 +62,38 @@ void UpdateChecker::autoCheck()
 
 }
 
-void UpdateChecker::check(bool silent, int currentComboBoxUpdateLevel)
+#ifdef TEXSTUDIO_SPARKLE
+bool UpdateChecker::usesSparkle() const
 {
-	// catch value if possible, s. comment at start of checkForNewVersion
-	comboBoxUpdateLevel = currentComboBoxUpdateLevel;
+    return TexpressoSparkle::available();
+}
 
-	this->silent = silent;
-    networkManager = new QNetworkAccessManager();
+void UpdateChecker::applySparkleSettings()
+{
+    if (!usesSparkle()) return;
+    const auto cfg = ConfigManager::getInstance();
+    TexpressoSparkle::configure(cfg->getOption("Update/AutoCheck").toBool(),
+                               cfg->getOption("Update/AutoCheckInvervalDays").toInt(),
+                               this);
+}
+#endif
+
+void UpdateChecker::checkForUpdates()
+{
+#ifdef TEXSTUDIO_SPARKLE
+    if (usesSparkle()) {
+        applySparkleSettings();
+        TexpressoSparkle::check();
+        return;
+    }
+#endif
+    check(false);
+}
+
+void UpdateChecker::check(bool silent, int updateLevel)
+{
+    // Create lazily to avoid network setup delaying startup.
+    if (!networkManager) networkManager = new QNetworkAccessManager(this);
 #ifdef TEXSTUDIO_TEXPRESSO
     QNetworkRequest request(QUrl("https://api.github.com/repos/DominikPeters/texstudio-espresso/releases?per_page=100"));
 #else
@@ -64,61 +101,61 @@ void UpdateChecker::check(bool silent, int currentComboBoxUpdateLevel)
 #endif
 	request.setRawHeader("User-Agent", TEXSTUDIO " Update Checker");
 	QNetworkReply *reply = networkManager->get(request);
-	connect(reply, SIGNAL(finished()), this, SLOT(onRequestCompleted()));
-	if (!silent)
-#if QT_VERSION_MAJOR<6
-        connect(reply, SIGNAL(error(QNetworkReply::NetworkError)), this, SLOT(onRequestError(QNetworkReply::NetworkError)));
-#else
-        connect(reply, &QNetworkReply::errorOccurred,this, &UpdateChecker::onRequestError);
-#endif
+    connect(reply, &QNetworkReply::finished, this, [this, reply, silent, updateLevel] {
+        onRequestCompleted(reply, silent, updateLevel);
+    });
 }
 
-void UpdateChecker::onRequestError(QNetworkReply::NetworkError )
+void UpdateChecker::onRequestCompleted(QNetworkReply *reply, bool silent, int updateLevel)
 {
-	QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
-	if (!reply) return;
-	QString errorMessage = reply->errorString();
+    const QByteArray data = reply->readAll();
+    const auto error = reply->error();
+    QString errorMessage = error == QNetworkReply::NoError ? QString() : reply->errorString();
+    reply->deleteLater();
+    if (error != QNetworkReply::NoError) {
+        if (silent) return;
 #if QT_VERSION_MAJOR>5
-	QByteArray data = reply->readAll();
-	QJsonParseError err;
-	QJsonDocument doc = QJsonDocument::fromJson(data, &err);
-	if (err.error == QJsonParseError::NoError && doc.isObject()) {
-		QJsonObject obj = doc.object();
-		if (obj.contains("message")) {
-			errorMessage += "\n" + obj.value("message").toString();
-		}
-	}
+        const QString detail = QJsonDocument::fromJson(data).object()["message"].toString();
+        if (!detail.isEmpty()) errorMessage += "\n" + detail;
 #endif
-	UtilsUi::txsCritical(tr("Update check failed with error:\n") + errorMessage);
-
-    networkManager->deleteLater();
-    networkManager=nullptr;
-}
-
-void UpdateChecker::onRequestCompleted()
-{
-	QNetworkReply *reply = qobject_cast<QNetworkReply *>(sender());
-	if (!reply || reply->error() != QNetworkReply::NoError) return;
-
-	QByteArray ba = reply->readAll();
-
-	parseData(ba);
-	if (comboBoxUpdateLevel > -2)  // if not About dialog
-		checkForNewVersion();
-
-    networkManager->deleteLater();
-    networkManager=nullptr;
+        UtilsUi::txsCritical(tr("Update check failed with error:\n") + errorMessage);
+        return;
+    }
+    const int level = updateLevel >= 0 ? updateLevel
+        : ConfigManager::getInstance()->getOption("Update/UpdateLevel").toInt();
+#ifdef TEXSTUDIO_TEXPRESSO
+    bool includePrereleases = level > 0;
+#ifdef TEXSTUDIO_SPARKLE
+    if (usesSparkle()) includePrereleases = false;
+#endif
+    const auto release = TeXstudioProductRelease::latestRelease(data, includePrereleases);
+    const QString tag = release["tag_name"].toString();
+    latestProductTag = tag;
+    emit dataParsed(tag.isEmpty() ? tr("No matching release published yet") : tag);
+    if (updateLevel == -2) return; // About only displays the latest release.
+    ConfigManager::getInstance()->setOption("Update/LastCheck", QDateTime::currentDateTime());
+    emit checkCompleted();
+    const auto current = TeXstudioProductRelease::version(QStringLiteral(TXSVERSION));
+    if (!tag.isEmpty() && current < TeXstudioProductRelease::version(tag)) {
+        const auto package = TeXstudioProductRelease::download(release, TeXstudioProductRelease::currentPackageSuffix());
+        const QString label = package.size > 0
+            ? tr("Download (%1 MB)").arg(QLocale().toString(package.size / 1000000.0, 'f', 0)) : QString();
+        const QString releaseUrl = QStringLiteral(TEXSTUDIO_ESPRESSO_RELEASES "/tag/") + tag;
+        notify(tr("TeXstudio Espresso %1 is available.").arg(tag.toHtmlEscaped())
+               + "<br><a href=\"" + releaseUrl.toHtmlEscaped() + "\">" + tr("View release notes and downloads") + "</a>",
+               package.url, label);
+    } else if (!silent) {
+        UtilsUi::txsInformation(tag.isEmpty() ? tr("No matching TeXstudio Espresso release has been published yet.")
+            : tr("Your TeXstudio Espresso version %1 is up-to-date.").arg(QStringLiteral(TXSVERSION)));
+    }
+#else
+    parseData(data);
+    if (updateLevel != -2) checkForNewVersion(silent, level);
+#endif
 }
 
 void UpdateChecker::parseData(const QByteArray &data)
 {
-#ifdef TEXSTUDIO_TEXPRESSO
-    const int level = comboBoxUpdateLevel >= 0 ? comboBoxUpdateLevel
-        : ConfigManager::getInstance()->getOption("Update/UpdateLevel").toInt();
-    latestProductTag = TeXstudioProductRelease::latest(data, level > 0);
-    emit dataParsed(latestProductTag.isEmpty() ? tr("No matching release published yet") : latestProductTag);
-    return;
-#endif
     // parsing of github api result (tags)
     QString result=QString(data);
 	QStringList items = Version::parseGitData(result);
@@ -166,33 +203,8 @@ void UpdateChecker::parseData(const QByteArray &data)
     }
 }
 
-void UpdateChecker::checkForNewVersion()
+void UpdateChecker::checkForNewVersion(bool silent, int updateLevel)
 {
-#ifdef TEXSTUDIO_TEXPRESSO
-    const auto current = TeXstudioProductRelease::version(QStringLiteral(TXSVERSION));
-    const auto latest = TeXstudioProductRelease::version(latestProductTag);
-    if (!latest.isEmpty() && current < latest) {
-        notify(tr("TeXstudio Espresso %1 is available.").arg(latestProductTag.toHtmlEscaped())
-               + "<br><a href=\"" TEXSTUDIO_ESPRESSO_RELEASES "\">" + tr("Download TeXstudio Espresso") + "</a>");
-    } else if (!silent) {
-        UtilsUi::txsInformation(latest.isEmpty() ? tr("No matching TeXstudio Espresso release has been published yet.")
-            : tr("Your TeXstudio Espresso version %1 is up-to-date.").arg(QStringLiteral(TXSVERSION)));
-    }
-    ConfigManager::getInstance()->setOption("Update/LastCheck", QDateTime::currentDateTime());
-    emit checkCompleted();
-    return;
-#endif
-	// updateLevel values from comboBoxUpdateLevel indices:
-	// 0: stable, 1: release candidate, 2: development (alpha, beta)
-	// Config dialog (check button) passes correct current index from dialog, so user can check with different settings without closing dialog
-	// Auto check uses -1, since we do not have the current gui value. in this case we can stay with config value.
-	// About dialog uses -2, so we can suppress Update dialog. But in this case this function isn't called.
-	int updateLevel;
-	if (comboBoxUpdateLevel > -1)
-		updateLevel = comboBoxUpdateLevel;
-	else // comboBoxUpdateLevel = -1
-		updateLevel = ConfigManager::getInstance()->getOption("Update/UpdateLevel").toInt();
-
 	bool checkReleaseCandidate = updateLevel >= 1;
 	bool checkDevVersions = updateLevel >= 2;
 	Version currentVersion = Version::current();
@@ -269,15 +281,19 @@ void UpdateChecker::checkForNewVersion()
 	emit checkCompleted();
 }
 
-void UpdateChecker::notify(QString message)
+void UpdateChecker::notify(QString message, const QUrl &download, const QString &downloadLabel)
 {
 	QMessageBox msgBox;
 	msgBox.setWindowTitle(QStringLiteral(TEXSTUDIO) + tr(" Update"));
 	msgBox.setTextFormat(Qt::RichText);
 	msgBox.setText(message);
-	msgBox.setStandardButtons(QMessageBox::Ok);
+    msgBox.setStandardButtons(download.isEmpty() ? QMessageBox::Ok : QMessageBox::Close);
+    QPushButton *downloadButton = download.isEmpty() ? nullptr : msgBox.addButton(downloadLabel, QMessageBox::AcceptRole);
+    if (downloadButton) msgBox.setDefaultButton(downloadButton);
 	msgBox.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
 	msgBox.exec();
+    if (downloadButton && msgBox.clickedButton() == downloadButton)
+        QDesktopServices::openUrl(download);
 }
 
 UpdateChecker *UpdateChecker::instance()

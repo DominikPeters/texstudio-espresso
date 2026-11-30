@@ -10,7 +10,8 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from assemble_release import assemble, TARGETS
-from product_release import version
+from macos_sparkle import feed_name, RELEASES, SPARKLE
+from product_release import version, macos_bundle_version
 
 
 class ReleaseAssembly(unittest.TestCase):
@@ -75,3 +76,35 @@ class ReleaseAssembly(unittest.TestCase):
                 with patch('assemble_release.run', return_value='engine-commit'):
                     with self.assertRaisesRegex(ValueError, error):
                         assemble(root / 'inputs', root / 'assets', 'release-commit')
+
+    def test_mac_appcasts_must_match_the_verified_architecture_and_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            inputs = root / 'inputs'
+            self.fixtures(inputs)
+            tag = version()['version']
+            for arch in ('arm64', 'x86_64'):
+                dmg = inputs / f'texstudio-espresso-{tag}-macos-{arch}.dmg'
+                feed = inputs / feed_name(arch)
+                feed.write_text(f'<rss xmlns:sparkle="{SPARKLE}"><channel><item>'
+                                f'<sparkle:version>{macos_bundle_version(tag)}</sparkle:version>'
+                                f'<sparkle:shortVersionString>{tag}</sparkle:shortVersionString>'
+                                f'<enclosure url="{RELEASES}/download/{tag}/{dmg.name}" '
+                                f'length="{dmg.stat().st_size}" sparkle:edSignature="{"A" * 86}==" />'
+                                '</item></channel></rss>')
+                metadata_path = dmg.with_name(dmg.name + '.json')
+                metadata = json.loads(metadata_path.read_text())
+                metadata['app']['architecture'] = arch
+                metadata['sparkle'] = {'feedUrl': f'{RELEASES}/latest/download/{feed.name}',
+                                       'publicKey': 'A' * 43 + '=',
+                                       'bundleVersion': macos_bundle_version(tag),
+                                       'appcastSha256': hashlib.sha256(feed.read_bytes()).hexdigest()}
+                metadata_path.write_text(json.dumps(metadata))
+            with patch('assemble_release.run', return_value='engine-commit'):
+                assemble(inputs, root / 'assets', 'release-commit')
+                for arch in ('arm64', 'x86_64'):
+                    self.assertEqual((root / 'assets' / feed_name(arch)).read_bytes(),
+                                     (inputs / feed_name(arch)).read_bytes())
+                feed.write_text(feed.read_text() + '<!-- changed after signing -->')
+                with self.assertRaisesRegex(ValueError, 'differs from the verified x86_64 feed'):
+                    assemble(inputs, root / 'modified', 'release-commit')

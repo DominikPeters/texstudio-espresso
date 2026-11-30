@@ -185,6 +185,21 @@ def inventory(app, output, qt_prefix, cellar, library_paths=(), hash_stage='as i
         copied_packages[key] = record
         return key
 
+    from macos_sparkle import FRAMEWORK, NOTICE, lock as sparkle_lock
+    sparkle = sparkle_lock() if (app / FRAMEWORK).is_dir() else None
+    if sparkle:
+        key = 'sparkle-' + sparkle['version']
+        destination = notices / key
+        destination.mkdir()
+        shutil.copyfile(app / NOTICE, destination / 'LICENSE')
+        copied_packages[key] = {'name': 'Sparkle', 'version': sparkle['version'],
+                                'license': 'MIT and bundled third-party notices',
+                                'source': sparkle['source']['url'],
+                                'sourceChecksums': [{'algorithm': 'SHA256',
+                                                     'checksumValue': sparkle['source']['sha256']}],
+                                'binaryDistribution': sparkle['binary'],
+                                'noticeFiles': [f'notices/{key}/LICENSE']}
+
     binaries = []
     for file in macho_files(app):
         relative = str(file.relative_to(app))
@@ -193,6 +208,9 @@ def inventory(app, output, qt_prefix, cellar, library_paths=(), hash_stage='as i
             entry['component'] = 'TeXstudio Espresso (see sourceComponents)'
         elif relative.startswith('Contents/Helpers/texpresso/bin/'):
             entry['component'] = 'TeXpresso frontend/worker (see engineManifest and sourceComponents)'
+        elif sparkle and Path(relative).is_relative_to(FRAMEWORK):
+            entry.update(package='sparkle-' + sparkle['version'],
+                         provenanceStatus='Pinned upstream Sparkle framework and helper tools')
         else:
             candidates = []
             framework = next((p for p in file.parts if p.endswith('.framework')), None)
